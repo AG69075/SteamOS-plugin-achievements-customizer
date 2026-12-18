@@ -2497,7 +2497,7 @@ function baseCss(settings, tier) {
         font-family: "Motiva Sans", "Segoe UI", Arial, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
-      .ac-toast[data-edge~="left"] { --ac-dx: -1; }
+      .ac-toast[data-edge~="left"] { --ac-dx: -1; left: 14px; right: -6px; }
       .ac-toast[data-edge~="ingame"] { top: auto; bottom: 58px; translate: none; }
       .ac-toast[data-edge~="ingame"][data-edge~="top"] { top: 38px; bottom: auto; }
       .ac-toast.ac-preview {
@@ -3449,10 +3449,15 @@ function readToastEdge(root) {
     if (spot) {
         return {
             top: spot.vertical === 'top',
-            left: spot.horizontal === 'left',
+            // Centered spots are placed from the left corner, so they share its
+            // window geometry.
+            left: spot.horizontal !== 'right',
             inGame: false,
         };
     }
+    const native = readNativeCorner();
+    if (native)
+        return { top: native.top, left: native.left, inGame: false };
     const popupClasses = root.parentElement?.classList;
     const placeholder = mainDocument()?.querySelector(`.${classes.placeholder}`);
     return {
@@ -3573,6 +3578,81 @@ function mainDocument() {
         return null;
     }
 }
+// Steam moved toast placement into the Gamepad UI window itself: it keeps a
+// corner (ENotificationPosition: 0 top-left, 1 top-right, 2 bottom-left,
+// 3 bottom-right) plus pixel insets, and the old placeholder classes are gone.
+const NATIVE_CORNERS = [
+    { top: true, left: true },
+    { top: true, left: false },
+    { top: false, left: true },
+    { top: false, left: false },
+];
+const TOAST_WINDOW_WIDTH = 321;
+const TOAST_WINDOW_HEIGHT = 90;
+let wantedPosition = 'default';
+// Steam's own value, kept to restore it when the plugin is unloaded or the
+// position goes back to 'default'.
+let steamNativePosition = null;
+function nativeWindowInstance() {
+    try {
+        const instance = DFL.Router.WindowStore?.GamepadUIMainWindowInstance;
+        return typeof instance?.SetNotificationPosition === 'function' &&
+            instance.NotificationPosition
+            ? instance
+            : null;
+    }
+    catch {
+        return null;
+    }
+}
+/** The corner Steam currently places toasts in, or null when unavailable. */
+function readNativeCorner() {
+    const position = nativeWindowInstance()?.NotificationPosition?.position;
+    return NATIVE_CORNERS[position] ?? null;
+}
+/**
+ * Points Steam's toast window at the chosen spot. Corners map directly;
+ * centered spots use the nearest left corner plus an inset.
+ */
+function applyNativePosition(position = wantedPosition) {
+    wantedPosition = position;
+    const instance = nativeWindowInstance();
+    if (!instance)
+        return;
+    const current = instance.NotificationPosition;
+    const spot = splitPosition(position);
+    if (!spot) {
+        if (steamNativePosition) {
+            instance.SetNotificationPosition(steamNativePosition.position, steamNativePosition.horizontalInset, steamNativePosition.verticalInset);
+            steamNativePosition = null;
+        }
+        return;
+    }
+    if (!steamNativePosition) {
+        steamNativePosition = {
+            position: current.position,
+            horizontalInset: current.horizontalInset,
+            verticalInset: current.verticalInset,
+        };
+    }
+    const screen = mainDocument()?.defaultView;
+    const width = screen?.innerWidth ?? 0;
+    const height = screen?.innerHeight ?? 0;
+    const top = spot.vertical !== 'bottom';
+    const right = spot.horizontal === 'right';
+    const corner = NATIVE_CORNERS.findIndex((candidate) => candidate.top === top && candidate.left === !right);
+    const horizontalInset = spot.horizontal === 'center'
+        ? Math.max(0, Math.round((width - TOAST_WINDOW_WIDTH) / 2))
+        : 0;
+    const verticalInset = spot.vertical === 'middle'
+        ? Math.max(0, Math.round((height - TOAST_WINDOW_HEIGHT) / 2))
+        : 0;
+    if (current.position !== corner ||
+        current.horizontalInset !== horizontalInset ||
+        current.verticalInset !== verticalInset) {
+        instance.SetNotificationPosition(corner, horizontalInset, verticalInset);
+    }
+}
 let currentCss = '';
 /**
  * Writes the plugin's main-window CSS if it is missing or stale. Passing
@@ -3582,7 +3662,10 @@ let currentCss = '';
 function ensureMainWindowCss(settings) {
     if (settings) {
         currentCss = buildAchievementPageCss(settings) + buildToastWindowCss(settings);
+        wantedPosition = settings.position;
     }
+    // Steam may reset its position (game start, window recreation).
+    applyNativePosition();
     const windowDocument = mainDocument();
     if (!windowDocument?.head)
         return false;
@@ -3603,6 +3686,7 @@ function ensureMainWindowCss(settings) {
 /** Removes the plugin's main-window CSS and forgets it. */
 function removeMainWindowCss() {
     currentCss = '';
+    applyNativePosition('default');
     mainDocument()?.getElementById(STYLE_ID)?.remove();
 }
 
