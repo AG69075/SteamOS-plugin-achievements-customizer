@@ -3441,9 +3441,6 @@ function customPositionCss(placeholder, position) {
 // The popup element carries the same position classes as the placeholder; the
 // in-game flag only exists on the placeholder in the main window.
 function readToastEdge(root) {
-    const classes = resolveToastWindowClasses();
-    if (!classes)
-        return { top: false, left: false, inGame: false };
     // A chosen position replaces Steam's corner (and its in-game offsets).
     const spot = splitPosition(getCurrentSettings().position);
     if (spot) {
@@ -3458,6 +3455,10 @@ function readToastEdge(root) {
     const native = readNativeCorner();
     if (native)
         return { top: native.top, left: native.left, inGame: false };
+    // Steam's own classes are only a last resort: recent clients dropped them.
+    const classes = resolveToastWindowClasses();
+    if (!classes)
+        return { top: false, left: false, inGame: false };
     const popupClasses = root.parentElement?.classList;
     const placeholder = mainDocument()?.querySelector(`.${classes.placeholder}`);
     return {
