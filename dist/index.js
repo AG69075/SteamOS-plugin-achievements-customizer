@@ -3320,20 +3320,28 @@ function fireTestAchievement(achievement) {
     };
     toaster.toast(toast);
 }
-// Undefined until the first lookup; null when the module is unavailable.
+// Only a successful lookup is cached: a failure (module not loaded yet, or a
+// Steam update renamed a key) is retried on the next call.
 let cachedWindowClasses;
 function resolveToastWindowClasses() {
-    if (cachedWindowClasses !== undefined)
+    if (cachedWindowClasses)
         return cachedWindowClasses;
-    cachedWindowClasses = null;
     try {
-        const classModule = DFL.findClassModule((candidate) => candidate.GamepadToastPlaceholder && candidate.GamepadToastPopup) ?? {};
-        const pick = (key) => CSS_CLASS_PATTERN$1.test(classModule[key] ?? '') ? classModule[key] : '';
+        const classModule = DFL.findClassModule((candidate) => Object.keys(candidate).some((key) => /Toast.*Placeholder|Placeholder.*Toast/i.test(key)) &&
+            Object.keys(candidate).some((key) => /Toast.*Popup|Popup.*Toast/i.test(key))) ?? {};
+        // Exact key first, then any key matching the pattern (Steam renames
+        // keys between client versions).
+        const pick = (exact, pattern) => {
+            const keys = Object.keys(classModule);
+            const key = classModule[exact] ? exact : keys.find((name) => pattern.test(name));
+            const value = key ? classModule[key] : '';
+            return typeof value === 'string' && CSS_CLASS_PATTERN$1.test(value) ? value : '';
+        };
         const resolved = {
-            placeholder: pick('GamepadToastPlaceholder'),
-            inGame: pick('InGame'),
-            positionTop: pick('PositionTop'),
-            positionLeft: pick('PositionLeft'),
+            placeholder: pick('GamepadToastPlaceholder', /Toast.*Placeholder|Placeholder.*Toast/i),
+            inGame: pick('InGame', /^(In)?Game(Running)?$|InGame/i),
+            positionTop: pick('PositionTop', /Position.*Top|Top.*Position|^Top$/i),
+            positionLeft: pick('PositionLeft', /Position.*Left|Left.*Position|^Left$/i),
         };
         if (resolved.placeholder &&
             resolved.inGame &&
@@ -3341,11 +3349,14 @@ function resolveToastWindowClasses() {
             resolved.positionLeft) {
             cachedWindowClasses = resolved;
         }
+        else {
+            console.warn('[AchievementCustomizer] toast classes incomplete, keys:', Object.keys(classModule).filter((key) => /Toast|Position|Game|Top|Left|Placeholder/i.test(key)), resolved);
+        }
     }
     catch (error) {
         console.warn('[AchievementCustomizer] toast placeholder classes unavailable:', error);
     }
-    return cachedWindowClasses;
+    return cachedWindowClasses ?? null;
 }
 /**
  * Returns the CSS that grows Steam's toast window to 320x128, or an empty
